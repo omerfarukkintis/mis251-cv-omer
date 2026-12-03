@@ -20,13 +20,30 @@ STATIC_DIR = BASE_DIR / "static"
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 PREFERRED_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-flash-latest",
     "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-flash-lite-latest",
+    "gemini-flash-latest",
+    "gemma-3-27b-it",
+    "gemma-3-12b-it",
 ]
 
-# Simple in-memory rate limit: max 25 requests per 60 seconds per IP
+BAD_MODEL_KEYWORDS = (
+    "image",
+    "tts",
+    "audio",
+    "live",
+    "embedding",
+    "imagen",
+    "veo",
+    "aqa",
+    "robotics",
+    "computer-use",
+    "deep-research",
+)
+
 RATE_LIMIT_WINDOW = 60.0
 RATE_LIMIT_MAX = 25
 _ip_hits: dict[str, deque[float]] = defaultdict(deque)
@@ -80,7 +97,46 @@ def check_rate_limit(client_ip: str) -> None:
     q.append(now)
 
 
-async def discover_flash_models(client: httpx.AsyncClient, api_key: str) -> list[str]:
+async def call_openrouter(
+    api_key: str, system_prompt: str, history: list[ChatTurn], message: str
+) -> tuple[str, str]:
+    messages = [{"role": "system", "content": system_prompt}]
+    for turn in history[-8:]:
+        messages.append({"role": turn.role, "content": turn.content})
+    messages.append({"role": "user", "content": message})
+
+    model_name = os.getenv("OPENROUTER_MODEL", "").strip() or "openrouter/free"
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        resp = await client.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model_name,
+                "messages": messages,
+                "temperature": 0.3,
+                "max_tokens": 600,
+            },
+        )
+
+    if resp.status_code != 200:
+        try:
+            err = resp.json().get("error", {}).get("message", resp.text)
+        except Exception:
+            err = resp.text
+        raise HTTPException(status_code=502, detail=f"OpenRouter error ({resp.status_code}): {err[:220]}")
+
+    data = resp.json()
+    reply = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+    used = data.get("model", model_name)
+    if not reply:
+        raise HTTPException(status_code=502, detail="OpenRouter returned an empty response.")
+    return reply, used
+
+
+async def discover_models(client: httpx.AsyncClient, api_key: str) -> list[str]:
     try:
         resp = await client.get(
             f"{GEMINI_API_BASE}/models",
@@ -90,58 +146,87 @@ async def discover_flash_models(client: httpx.AsyncClient, api_key: str) -> list
         if resp.status_code != 200:
             return []
         models = resp.json().get("models", [])
-        candidates: list[str] = []
+        flash_models: list[str] = []
+        gemma_models: list[str] = []
+        other_gemini: list[str] = []
         for m in models:
-            name = m.get("name", "")
-            short_name = name.replace("models/", "")
+            short_name = m.get("name", "").replace("models/", "")
             methods = m.get("supportedGenerationMethods", [])
             lower = short_name.lower()
-            if (
-                "generateContent" in methods
-                and "gemini" in lower
-                and "flash" in lower
-                and not any(bad in lower for bad in ("image", "tts", "audio", "live", "embedding"))
-            ):
-                candidates.append(short_name)
-        candidates.sort(reverse=True)
-        return candidates
+            if "generateContent" not in methods:
+                continue
+            if any(bad in lower for bad in BAD_MODEL_KEYWORDS):
+                continue
+            if "gemini" in lower and "flash" in lower:
+                flash_models.append(short_name)
+            elif "gemma" in lower and "it" in lower:
+                gemma_models.append(short_name)
+            elif "gemini" in lower:
+                other_gemini.append(short_name)
+        flash_models.sort(reverse=True)
+        gemma_models.sort(reverse=True)
+        other_gemini.sort(reverse=True)
+        return flash_models + gemma_models + other_gemini
     except Exception:
         return []
 
 
-async def call_gemini(api_key: str, system_prompt: str, history: list[ChatTurn], message: str) -> tuple[str, str]:
-    global _cached_working_model
+def build_gemini_payload(
+    model_name: str, system_prompt: str, history: list[ChatTurn], message: str
+) -> dict[str, Any]:
+    contents: list[dict[str, Any]] = []
+    use_system_field = not model_name.lower().startswith("gemma")
 
-    contents = []
-    for turn in history[-8:]:
-        role = "user" if turn.role == "user" else "model"
-        contents.append({"role": role, "parts": [{"text": turn.content}]})
-    contents.append({"role": "user", "parts": [{"text": message}]})
+    if use_system_field:
+        for turn in history[-8:]:
+            role = "user" if turn.role == "user" else "model"
+            contents.append({"role": role, "parts": [{"text": turn.content}]})
+        contents.append({"role": "user", "parts": [{"text": message}]})
+        return {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 600},
+        }
 
-    payload = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
+    prefix = f"{system_prompt}\n\nUser question:\n"
+    if history:
+        for idx, turn in enumerate(history[-8:]):
+            role = "user" if turn.role == "user" else "model"
+            text = f"{prefix}{turn.content}" if idx == 0 and role == "user" else turn.content
+            contents.append({"role": role, "parts": [{"text": text}]})
+        contents.append({"role": "user", "parts": [{"text": message}]})
+    else:
+        contents.append({"role": "user", "parts": [{"text": f"{prefix}{message}"}]})
+
+    return {
         "contents": contents,
-        "generationConfig": {
-            "temperature": 0.3,
-            "maxOutputTokens": 600,
-        },
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 600},
     }
+
+
+async def call_gemini(
+    api_key: str, system_prompt: str, history: list[ChatTurn], message: str
+) -> tuple[str, str]:
+    global _cached_working_model
 
     env_model = os.getenv("GEMINI_MODEL", "").strip()
     model_queue: list[str] = []
-    for m in [env_model, _cached_working_model, *PREFERRED_MODELS]:
+    for m in [_cached_working_model, env_model, *PREFERRED_MODELS]:
         if m and m not in model_queue:
             model_queue.append(m)
 
     last_error = "Unable to reach Gemini API."
+    tried: list[str] = []
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=25.0) as client:
         discovered = False
         idx = 0
-        while idx < len(model_queue):
+        while idx < len(model_queue) and len(tried) < 12:
             model_name = model_queue[idx]
             idx += 1
+            tried.append(model_name)
 
+            payload = build_gemini_payload(model_name, system_prompt, history, message)
             url = f"{GEMINI_API_BASE}/models/{model_name}:generateContent"
             try:
                 resp = await client.post(
@@ -153,57 +238,50 @@ async def call_gemini(api_key: str, system_prompt: str, history: list[ChatTurn],
                     json=payload,
                 )
             except httpx.ReadTimeout:
-                raise HTTPException(
-                    status_code=504,
-                    detail="The AI assistant timed out. Please try again in a few seconds.",
-                )
+                last_error = f"Timeout on {model_name}."
+                continue
             except httpx.RequestError:
-                raise HTTPException(
-                    status_code=502,
-                    detail="Network error while contacting the AI service.",
-                )
+                last_error = f"Network error on {model_name}."
+                continue
 
             if resp.status_code == 200:
                 data = resp.json()
                 candidates = data.get("candidates", [])
                 if candidates:
                     parts = candidates[0].get("content", {}).get("parts", [])
-                    reply_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                    reply_text = "".join(
+                        p.get("text", "") for p in parts if isinstance(p, dict)
+                    ).strip()
                     if reply_text:
                         _cached_working_model = model_name
                         return reply_text, model_name
-                last_error = "AI returned an empty response."
+                last_error = f"Empty response from {model_name}."
                 continue
 
-            if resp.status_code == 404:
-                if not discovered:
-                    discovered = True
-                    live_models = await discover_flash_models(client, api_key)
-                    for lm in live_models:
-                        if lm not in model_queue:
-                            model_queue.append(lm)
-                last_error = f"Model {model_name} not available."
-                continue
+            try:
+                err_msg = resp.json().get("error", {}).get("message", resp.text)
+            except Exception:
+                err_msg = resp.text
 
-            if resp.status_code == 429:
-                raise HTTPException(
-                    status_code=503,
-                    detail="Gemini API free-tier rate limit reached. Please wait a few seconds and try again.",
-                )
-
-            if resp.status_code in (400, 401, 403):
-                try:
-                    err_msg = resp.json().get("error", {}).get("message", resp.text)
-                except Exception:
-                    err_msg = resp.text
+            if resp.status_code in (401, 403):
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Gemini API authentication/request error: {err_msg}",
+                    detail=f"Gemini API key error ({resp.status_code}): {err_msg[:220]}",
                 )
 
-            last_error = f"Upstream error ({resp.status_code})."
+            if not discovered:
+                discovered = True
+                live_models = await discover_models(client, api_key)
+                for lm in live_models:
+                    if lm not in model_queue:
+                        model_queue.append(lm)
 
-    raise HTTPException(status_code=502, detail=last_error)
+            last_error = f"{model_name} ({resp.status_code}): {err_msg[:180]}"
+
+    raise HTTPException(
+        status_code=503,
+        detail=f"No available free Gemini model responded. Tried {', '.join(tried[:5])}... Last error: {last_error}",
+    )
 
 
 @app.get("/healthz")
@@ -225,15 +303,23 @@ async def chat(req: ChatRequest, request: Request) -> dict[str, str]:
     if not cleaned_message:
         raise HTTPException(status_code=422, detail="Message cannot be empty.")
 
+    cv = load_cv()
+    system_prompt = build_system_instruction(cv)
+
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if openrouter_key:
+        reply, model_used = await call_openrouter(
+            openrouter_key, system_prompt, req.history, cleaned_message
+        )
+        return {"reply": reply, "model": model_used}
+
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise HTTPException(
             status_code=500,
-            detail="GEMINI_API_KEY is not configured on the server.",
+            detail="Neither GEMINI_API_KEY nor OPENROUTER_API_KEY is configured on the server.",
         )
 
-    cv = load_cv()
-    system_prompt = build_system_instruction(cv)
     reply, model_used = await call_gemini(api_key, system_prompt, req.history, cleaned_message)
     return {"reply": reply, "model": model_used}
 
@@ -241,3 +327,4 @@ async def chat(req: ChatRequest, request: Request) -> dict[str, str]:
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
