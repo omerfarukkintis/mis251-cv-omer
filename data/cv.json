@@ -1,0 +1,80 @@
+{
+  "name": "Ömer Faruk Kıntış",
+  "headline": "Management Information Systems Student | Financial Markets & Software Foundations",
+  "location": "Istanbul, Turkey",
+  "availability": "Open to Internships & Junior Roles in FinTech, Data, and Software",
+  "contact": {
+    "email": "",
+    "github": "",
+    "linkedin": ""
+  },
+  "summary": "Undergraduate student in Management Information Systems at Boğaziçi University (Expected Graduation: 2028) with three years of independent trading experience across financial markets. Combines analytical discipline, risk management, and structured decision-making with foundational programming skills in Java, SQL, HTML, and CSS.",
+  "education": [
+    {
+      "institution": "Boğaziçi University",
+      "degree": "B.S. in Management Information Systems",
+      "location": "Istanbul, Turkey",
+      "period": "2020 – 2028 (Expected)",
+      "details": [
+        "Coursework covering information technology infrastructures, software development, databases, and quantitative business analysis.",
+        "Building practical projects combining web technologies, cloud deployment, and API integrations."
+      ]
+    },
+    {
+      "institution": "Bornova Anadolu Lisesi",
+      "degree": "High School Diploma",
+      "location": "Izmir, Turkey",
+      "period": "Graduated 2020",
+      "details": [
+        "Completed secondary education with strong foundations in mathematics and analytical problem-solving."
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "role": "Independent Financial Markets Trader",
+      "organization": "Self-Employed",
+      "location": "Turkey",
+      "period": "3 Years",
+      "highlights": [
+        "Independently managed personal capital and executed trades across financial markets over a three-year period.",
+        "Conducted ongoing market research, price-action analysis, and macroeconomic tracking to evaluate trade setups.",
+        "Applied strict position sizing, risk-reward evaluation, and post-trade review to maintain trading discipline."
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "AI-Powered Interactive CV & Resume Assistant",
+      "period": "Dec 2026",
+      "tech": [
+        "Python",
+        "FastAPI",
+        "HTML/CSS",
+        "JavaScript",
+        "Gemini API",
+        "Render"
+      ],
+      "description": "Built and deployed a cloud-hosted interactive CV web application for MIS 251 (Information Technology Infrastructures), featuring a structured resume view, print-to-PDF support, and a Gemini-powered chatbot grounded strictly in CV data."
+    }
+  ],
+  "skills": {
+    "Programming & Query Languages": [
+      "Java",
+      "SQL"
+    ],
+    "Web Technologies": [
+      "HTML",
+      "CSS"
+    ],
+    "Finance & Analytics": [
+      "Financial Markets Trading",
+      "Risk Management",
+      "Market Analysis"
+    ],
+    "Languages": [
+      "Turkish (Native)",
+      "English (Fluent)"
+    ]
+  }
+}

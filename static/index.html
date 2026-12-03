@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ömer Faruk Kıntış — Interactive CV &amp; Resume Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <!-- Left Column: Structured CV -->
+    <main class="cv-card" id="cv-root" aria-label="Curriculum Vitae">
+      <div class="cv-loading">Loading CV...</div>
+    </main>
+
+    <!-- Right Column: AI Resume Assistant -->
+    <aside class="chat-card" aria-label="Resume Assistant Chatbot">
+      <header class="chat-header">
+        <div>
+          <div class="chat-title-row">
+            <span class="status-dot" aria-hidden="true"></span>
+            <h2>Resume Assistant</h2>
+          </div>
+          <p class="chat-subtitle">Ask about education, skills, trading experience, or projects</p>
+        </div>
+        <button id="clear-chat-btn" class="btn-ghost" type="button">Clear</button>
+      </header>
+
+      <div class="quick-prompts" id="quick-prompts">
+        <button class="chip" type="button" data-prompt="Summarize Ömer Faruk Kıntış's CV in 3 bullet points.">Summarize CV</button>
+        <button class="chip" type="button" data-prompt="What are his technical skills?">Technical Skills</button>
+        <button class="chip" type="button" data-prompt="Tell me about his financial markets trading experience.">Trading Experience</button>
+        <button class="chip" type="button" data-prompt="What is his educational background?">Education</button>
+      </div>
+
+      <div class="chat-messages" id="chat-messages" role="log" aria-live="polite"></div>
+
+      <form class="chat-form" id="chat-form">
+        <textarea
+          id="chat-input"
+          rows="2"
+          maxlength="1000"
+          placeholder="Ask a question about the CV..."
+          aria-label="Ask a question about the CV"
+        ></textarea>
+        <div class="chat-form-footer">
+          <span class="char-counter" id="char-counter">0 / 1000</span>
+          <button id="send-btn" class="btn-primary" type="submit">Send</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
+  <script src="/static/script.js"></script>
+</body>
+</html>
